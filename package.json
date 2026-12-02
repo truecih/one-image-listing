@@ -4,7 +4,7 @@
   "type": "module",
   "private": false,
   "license": "MIT",
-  "description": "从一张商品照片出发，识别、联网找资料、优先搜网上成品商品图（不足且经同意后才 AI 补图）、生成上架资料包，并半自动上架到抖音小店。",
+  "description": "从一张商品照片出发，识别、联网找资料、优先搜网上成品商品图（不足且经同意后才走电商套图编排做 AI 补图）、生成上架资料包，并半自动上架到抖音小店。",
   "keywords": [
     "dsh",
     "deepseek-harness",
