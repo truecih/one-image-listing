@@ -46,6 +46,65 @@ const REFERENCE_INDEX = {
   '01': ['01-上架合规与图片版权.md', '上架合规与图片版权'],
   '02': ['02-抖音小店上架流程.md', '抖音小店上架流程'],
   '03': ['03-淘宝优先取图工作流.md', '淘宝优先取图工作流（含登录处理与三查）'],
+  '04': ['04-通用链接上架模式.md', '通用链接上架模式（多规格一链接 / 编号生成 / 填表要点）'],
+}
+
+// 上架模式：faithful=如实上架（一物一链接，按真实资料填）
+//           generic =通用链接（一条链接挂多个「版本」编号，统一价，销量评价累计在同一条链接）
+const LISTING_MODES = {
+  faithful: {
+    key: 'faithful',
+    label: '如实上架',
+    summary: '一物一链接，按真实规格/价格/库存/资质逐项如实填。要过审、要报活动、要长期经营用这个。',
+  },
+  generic: {
+    key: 'generic',
+    label: '通用链接',
+    summary: '一条链接挂多个「版本」编号（默认 01–50），所有编号统一价，销量与评价累计在同一条链接上。直播过款/测款用这个。',
+  },
+}
+
+// 生成通用链接的规格编号列表：支持 01-50 连号、A01-A10 带前缀、纯字母、只给总数
+function specValueList({ start, end, count } = {}) {
+  const s = String(start ?? '').trim()
+  const e = String(end ?? '').trim()
+  const n = Number(count ?? 0)
+
+  const split = (v) => {
+    const m = v.match(/^([A-Za-z]*)(\d*)$/)
+    return m ? { prefix: m[1] || '', digits: m[2] || '' } : null
+  }
+
+  // 纯字母区间：A–E
+  if (/^[A-Za-z]$/.test(s) && /^[A-Za-z]$/.test(e)) {
+    const from = s.toUpperCase().charCodeAt(0)
+    const to = e.toUpperCase().charCodeAt(0)
+    if (to < from) return []
+    const out = []
+    for (let c = from; c <= to; c++) out.push(String.fromCharCode(c))
+    return out
+  }
+
+  const ps = split(s || '1')
+  const pe = split(e || (Number.isFinite(n) && n > 0 ? '' : '50'))
+  if (!ps) return []
+
+  const startNum = Number(ps.digits || '1')
+  const prefix = ps.prefix || (pe ? pe.prefix : '') || ''
+
+  // 结束号：给了 end 用 end；只给 count 则 start + count - 1
+  let endNum
+  if (pe && pe.digits) endNum = Number(pe.digits)
+  else if (Number.isFinite(n) && n > 0) endNum = startNum + n - 1
+  else endNum = 50
+
+  if (!Number.isFinite(startNum) || !Number.isFinite(endNum) || endNum < startNum) return []
+
+  // 位数：取起止号中较长的位数，最少 2 位
+  const width = Math.max(2, String(startNum).length, String(endNum).length)
+  const out = []
+  for (let i = startNum; i <= endNum; i++) out.push(prefix + String(i).padStart(width, '0'))
+  return out
 }
 
 // 电商做图编排参考（原创编排方法论）
@@ -140,6 +199,14 @@ const INDEX_TEXT = `# 一图上架助手 · 总索引
 | 6 | 生成完整上架资料包（档案+标题+五图+详情+定价+清单） | \`oil_build_package\` |
 | 7 | 出可执行填表规格 + 上架清单，助手据此驱动浏览器填表，五项红线停下等确认 | \`oil_fill_spec\` → \`oil_listing_plan\` |
 
+## 两种上架模式（第 7 步先确认用哪种）
+| 模式 | 参数 | 适用 | 规格 | 价格 | 库存 |
+|---|---|---|---|---|---|
+| **如实上架** | \`listing_mode="faithful"\`（默认） | 正常售卖、要过审、要报活动 | 按真实规格（一物一规格） | 按真实定价 | 按真实可售量 |
+| **通用链接** | \`listing_mode="generic"\` | 直播过款/测款、一条链接挂多个编号 | 规格类型「版本」+ 多个编号（默认 01–50） | 所有编号统一价 | 常先留空或 0，开播前补 |
+
+通用链接的编号可自定义：\`spec_start\`/\`spec_end\` 给区间（\`01\`–\`50\`、\`A01\`–\`A10\`、\`A\`–\`E\`），或 \`spec_count\` 只给总数。**编号列表填表前必须先给用户确认**——数量决定 SKU 行数，填错要逐行删。详见 \`oil_reference id="04"\`。
+
 ## 三条优先级（重要，违反即为错误）
 1. **资料：网上 > 图上**。先 \`oil_source_product\` 找真实现成的商品资料（参数/规格/成分/执行标准/生产企业，带来源与核实日期）；网上找不到或不足，才用 \`oil_parse_label\` 读包装文字补。
 2. **图片：淘宝/天猫 > 其他网上成品 > 用户提供 > AI 生成**。找图时**淘宝/天猫是第一优先来源**（详情长图最全最规范，官方店通常就是品牌方）。淘宝未登录时**先请用户扫码登录、再取图**，不要因为要登录就跳过它去生图或让用户自己拍。淘宝取不到才降级到品牌官网/京东/拼多多/授权图库；仍不足时**先问用户能否自己拍或提供照片**；用户明确说不能提供、且同意生图张数后，才走 AI 生图。详细操作见 \`oil_reference id="03"\`。
@@ -160,7 +227,7 @@ const INDEX_TEXT = `# 一图上架助手 · 总索引
 | 知识 | \`oil_method\` | 商品上架方法论（选品三查/定价/标题/主图/详情/批量上货/合规） |
 | 知识 | \`oil_role\` | 商品上架师人格设定 |
 | 知识 | \`oil_template\` | 6 套可填写模板（profile/title/images/detail/pricing/checklist） |
-| 知识 | \`oil_reference\` | 3 篇上架参考（01合规与版权 / 02抖音上架流程 / 03淘宝优先取图工作流） |
+| 知识 | \`oil_reference\` | 4 篇上架参考（01合规与版权 / 02抖音上架流程 / 03淘宝优先取图工作流 / 04通用链接上架模式） |
 | 知识 | \`oil_image_ref\` | 6 篇做图编排参考（场景/工艺/风格黑名单/套图锁/漏斗/平台约束）按需读 |
 | 流水线 | \`oil_profile\` | 商品识别后生成结构化档案 + 三组搜索关键词 |
 | 流水线 | \`oil_source_product\` | **第 3 步主入口**：一次并行找真实现成资料+主图+详情图，输出缺口清单与下一步 |
@@ -176,8 +243,8 @@ const INDEX_TEXT = `# 一图上架助手 · 总索引
 | 做图编排 | \`oil_image_generate\` | 用户明确同意后才按编排提示词调 API 生成 |
 | 维护 | \`oil_set_image_api\` | 配置生图接口（支持环境变量 IMAGE_API_BASE/IMAGE_API_KEY/IMAGE_MODEL） |
 | 维护 | \`oil_build_package\` | 汇总生成完整资料包并落盘 |
-| 维护 | \`oil_fill_spec\` | 资料包→机器可执行填表规格（JSON + 字段对照表 + 红线标记） |
-| 维护 | \`oil_listing_plan\` | 可执行上架清单（每步写明 chrome_* 动作与填值） |
+| 维护 | \`oil_fill_spec\` | 资料包→机器可执行填表规格（JSON + 字段对照表 + 红线标记；支持 faithful/generic 两种上架模式） |
+| 维护 | \`oil_listing_plan\` | 可执行上架清单（每步写明 chrome_* 动作与填值；generic 模式含规格编号批量填法） |
 | 维护 | \`oil_selfcheck\` | 插件结构自检 |
 
 ## 铁律
@@ -202,7 +269,9 @@ const STANDING_DISCIPLINE = `# 一图上架助手 · 作业纪律
 6. 补充检索（平台规则/费率/资质）用 \`oil_material\`，标注核实日期；不确定标注「待核实」。按需读 \`oil_image_ref\` 的 6 篇编排文档，不要一次全读。
 7. 做图不造假：来源不明的参数/尺寸/功效不写成事实；AI 图不冒充实拍；不剥离图片来源标记、不规避平台 AI 内容标注；遇到可识别真人仿制需求主动拒绝。
 8. 生成资料包用 \`oil_build_package\`，落盘后把路径告诉用户。
-9. 自动上架分两步：先 \`oil_fill_spec\` 把资料包解析成机器可执行填表规格（含必填性标记与红线标记，可导出 JSON，支持 \`fill_mode\`），再 \`oil_listing_plan\` 出可执行清单；随后助手用 **dsh-chrome-use 的 \`chrome_*\` 工具**驱动浏览器填表——\`chrome_snapshot\`/\`chrome_content\` 读控件与红星，\`chrome_fill\`/\`chrome_click\`/\`chrome_select\`/\`chrome_upload\` 填，\`chrome_assert\` 复核，禁止盲点坐标。
+9. 自动上架分两步：先 \`oil_fill_spec\` 把资料包解析成机器可执行填表规格（含必填性标记与红线标记，可导出 JSON，支持 \`fill_mode\` 与 \`listing_mode\`），再 \`oil_listing_plan\` 出可执行清单；随后助手用 **dsh-chrome-use 的 \`chrome_*\` 工具**驱动浏览器填表——\`chrome_snapshot\`/\`chrome_content\` 读控件与红星，\`chrome_fill\`/\`chrome_click\`/\`chrome_select\`/\`chrome_upload\` 填，\`chrome_assert\` 复核，禁止盲点坐标。
+9.1 **两种上架模式，动手前先定**：\`listing_mode="faithful"\` 如实上架（一物一链接，按真实规格/价格/库存/资质逐项填）／\`listing_mode="generic"\` 通用链接（一条链接挂多个「版本」编号，默认 01–50，所有编号统一价，销量与评价累计在同一条链接，常用于直播过款/测款）。用户说「通用链接」「过款链接」「挂多个编号」即用 generic。**拿不准就问一句，不要默认。**
+9.2 **通用链接的编号**：\`spec_start\`/\`spec_end\` 给区间（\`01\`–\`50\`、\`A01\`–\`A10\`、\`A\`–\`E\`），或 \`spec_count\` 只给总数（从起始值连续生成）。**填表前必须把编号列表和数量给用户确认**——数量决定 SKU 行数，填错要逐行删。批量填编号用 \`chrome_evaluate\` + **原生 value setter + 派发 \`input\` 事件**（直接改 \`.value\` 对 React 受控组件无效）。库存常先留空，**留空必须明确告知用户「买家下单会失败」**。详见 \`oil_reference id="04"\`。
 9.5 **填写范围先确认**：动手填之前先 \`chrome_content\`（或 \`chrome_snapshot\`）读取商品发布页表单，找出所有标红星 \`*\` 的必填项，**问用户「只填必填项，还是把拿到的资料都尽量详细填」**；用户事先给过指令就按指令执行，不再问。页面必填项与清单不一致时**以页面为准**并告知差异。必填项缺值必须停下问用户，不许自己编值凑提交。
 9.6 **浏览器工具优先级**：填表一律用 \`chrome_*\`（复用用户已登录的 Chrome，能读到 DOM 结构与红星标记）；只有当 dsh-chrome-use 未连接、或页面是 \`chrome://\`／原生弹窗等它不支持的情形，才退回桌面截图方案（windows-mcp 的 Snapshot/Click/Type），并告知用户为什么降级。
 9.7 **chrome_* 使用要点**：操作前先 \`chrome_snapshot\` 拿 ref（导航或页面变化后旧 ref 失效，报 \`STALE_ELEMENT\` 就重新读）；读正文用 \`chrome_content\`；按字段抽取用 \`chrome_scrape\`；找控件用 \`chrome_find\`；填完用 \`chrome_assert\` 复核；上传图片用 \`chrome_upload\`（临时 input 用 \`chrome_click chooser=true\` + \`chrome_upload chooser=true\` 两步）；\`chrome_snapshot\` 的 \`challenge\` 非空表示有人机校验，必须交还用户。任务结束 \`chrome_release\`，本会话开的页 \`chrome_cleanup\` 关掉。
@@ -282,16 +351,16 @@ export function apply(ctx) {
 
   register({
     name: 'oil_reference',
-    description: '加载 3 篇参考之一：01 上架合规与图片版权（极限词清单/图片版权四来源/虚假宣传红线/特殊类目资质）/ 02 抖音小店上架流程（发布流程/关键字段/驳回原因/半自动边界）/ 03 淘宝优先取图工作流（优先级/登录处理/抽详情长图/三查/上传绕过/常见坑）。传编号或留空看清单。',
+    description: '加载 4 篇参考之一：01 上架合规与图片版权（极限词清单/图片版权四来源/虚假宣传红线/特殊类目资质）/ 02 抖音小店上架流程（发布流程/关键字段/驳回原因/半自动边界）/ 03 淘宝优先取图工作流（优先级/登录处理/抽详情长图/三查/上传绕过/常见坑）/ 04 通用链接上架模式（两种模式区别/实测页面结构/编号生成/填表要点/红线）。传编号或留空看清单。',
     parameters: {
-      id: { type: 'string', description: '编号 01 或 02；留空返回清单。' },
+      id: { type: 'string', description: '编号 01/02/03/04；留空返回清单。' },
     },
     output: TEXT_OUTPUT,
     async execute(args) {
       const id = String(args.id || '').trim()
       if (!id) return '# 可用参考\n\n' + Object.entries(REFERENCE_INDEX).map(([k, [, t]]) => `- ${k} → ${t}`).join('\n')
       const entry = REFERENCE_INDEX[id]
-      if (!entry) return '未知编号。可用：01 / 02。'
+      if (!entry) return '未知编号。可用：01 / 02 / 03 / 04。'
       return loadRef(entry[0])
     },
   })
@@ -1241,11 +1310,16 @@ export function apply(ctx) {
 
   register({
     name: 'oil_fill_spec',
-    description: '把资料包解析成**机器可执行的填表规格**（JSON + 对照表）：每个字段给出后台表单标签、要填的值、来源文件、**是否必填**、是否属于人工确认红线。这是浏览器自动化的输入——助手照此逐项用 chrome_* 填入，遇到红线字段停下等确认。只读资料包，不改后台。',
+    description: '把资料包解析成**机器可执行的填表规格**（JSON + 对照表）：每个字段给出后台表单标签、要填的值、来源文件、**是否必填**、是否属于人工确认红线。这是浏览器自动化的输入——助手照此逐项用 chrome_* 填入，遇到红线字段停下等确认。支持两种上架模式：faithful=如实上架（一物一链接）/ generic=通用链接（一条链接挂多个「版本」编号、统一价）。只读资料包，不改后台。',
     parameters: {
       package_dir: { type: 'string', description: '资料包目录绝对路径（来自 oil_build_package）。' },
       product: { type: 'string', description: '商品名；不填则取目录名。' },
       fill_mode: { type: 'string', description: '填写模式：required=只填必填项（默认，最稳）/ full=把拿到的资料尽量详细全填。用户可事先指定，也可在清单里改。' },
+      listing_mode: { type: 'string', description: '上架模式：faithful=如实上架（一物一链接，按真实资料逐项填，默认）/ generic=通用链接（一条链接挂多个「版本」规格编号、统一价、销量评价累计在同一条链接）。用户说「通用链接」「过款链接」「挂多个编号」时传 generic。' },
+      spec_start: { type: 'string', description: 'generic 模式：规格编号起始值，如 01 或 A01。默认 01。' },
+      spec_end: { type: 'string', description: 'generic 模式：规格编号结束值，如 50 或 A10。默认 50。' },
+      spec_count: { type: 'number', description: 'generic 模式：规格编号总数。给了就以它为准（从起始值连续生成），忽略 spec_end。' },
+      spec_price: { type: 'string', description: 'generic 模式：所有编号的统一价。不填则取资料包里的到手价。' },
       out_file: { type: 'string', description: '可选：把 JSON 规格另存到该路径（如 D:/xxx/fill-spec.json）。' },
     },
     output: TEXT_OUTPUT,
@@ -1254,6 +1328,11 @@ export function apply(ctx) {
       if (!dir) return 'package_dir 不能为空。请传 oil_build_package 生成的目录。'
       if (!existsSync(dir)) return `资料包目录不存在：${dir}`
       const product = String(args.product || '').trim() || dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop()
+      const listingMode = String(args.listing_mode || 'faithful').trim().toLowerCase() === 'generic' ? 'generic' : 'faithful'
+      const modeInfo = LISTING_MODES[listingMode]
+      const specValues = listingMode === 'generic'
+        ? specValueList({ start: args.spec_start, end: args.spec_end, count: args.spec_count })
+        : []
 
       const readIf = (name) => {
         const p = join(dir, name)
@@ -1340,7 +1419,26 @@ export function apply(ctx) {
       add('保质期', pick(['保质期', '保质期 / 限期使用日期']), '08', 'human', false)
       add('全成分', pick(['全成分']), '08', 'human', false)
       add('价格', tableValue(priceMd, '到手价') || '', '05-定价与SKU.md', 'human', true)
-      add('库存', '', '需人工设定', 'human', true)
+      if (listingMode !== 'generic') add('库存', '', '需人工设定', 'human', true)
+
+      // generic 模式：规格类型固定「版本」，编号列表按参数生成；统一价覆盖价格字段
+      const specPrice = String(args.spec_price || '').trim() || tableValue(priceMd, '到手价') || ''
+      if (listingMode === 'generic') {
+        add('规格类型', '版本', '通用链接固定值', 'auto', true)
+        add('规格值', specValues.join(','), `通用链接编号 ${specValues.length} 个`, 'human', true)
+        add('统一价', specPrice, 'generic 模式统一价', 'human', true)
+        add('库存', '', '通用链接常先留空，开播前再补', 'human', true)
+        if (specValues.length === 0) {
+          fields.push({
+            form_label: '⚠ 规格编号生成失败',
+            value: '',
+            status: 'missing',
+            source: `参数 start=${args.spec_start ?? '01'} end=${args.spec_end ?? '50'} count=${args.spec_count ?? '-'}`,
+            confirm: 'human',
+            required: true,
+          })
+        }
+      }
 
       // 图片槽位
       const images = []
@@ -1365,6 +1463,11 @@ export function apply(ctx) {
         product,
         package_dir: dir,
         generated_at: today(),
+        listing_mode: listingMode,
+        listing_mode_label: modeInfo.label,
+        spec_values: specValues,
+        spec_type: listingMode === 'generic' ? '版本' : '',
+        spec_price: listingMode === 'generic' ? specPrice : '',
         fill_mode: fillMode,
         fields,
         images,
@@ -1410,29 +1513,59 @@ export function apply(ctx) {
         `商品：${product}`,
         `资料包：${dir}`,
         `生成日期：${today()}`,
+        `**上架模式：${modeInfo.label}（${listingMode}）** —— ${modeInfo.summary}`,
         `**填写模式：${fillMode === 'full' ? 'full（尽量详细全填）' : 'required（只填必填项）'}**`,
         '',
         `字段共 ${fields.length} 项（必填 ${reqFields.length}、选填 ${optFields.length}）：可填 ${ready.length}（可直接填 ${autoOk.length}、须确认 ${humanNeed.length}），待补 ${missing.length}。`,
         `必填项：可填 ${reqReady.length}、待补 ${reqMissing.length}。本次计划填 **${willFill.length}** 项。`,
+        ...(listingMode === 'generic'
+          ? [
+              '',
+              `**通用链接规格：** 规格类型「版本」，共 **${specValues.length}** 个编号${specValues.length ? `（${specValues[0]} … ${specValues[specValues.length - 1]}）` : ''}，统一价 ${specPrice || '【待补】'}。`,
+              specValues.length
+                ? `编号列表：\`${specValues.join(' ')}\``
+                : '⚠ 编号生成失败：检查 spec_start / spec_end / spec_count 参数（如 start=01 end=50，或 count=30）。',
+            ]
+          : []),
         '',
         '## 一、字段对照表',
         '| 后台字段 | 必填性 | 要填的值 | 来源 | 本次执行 |',
         '|---|---|---|---|---|',
         rows,
         '',
-        '## 二、填写模式说明',
+        '## 二、上架模式说明',
+        `本次：**${modeInfo.label}**`,
+        '',
+        '| 模式 | 适用 | 规格 | 价格 | 库存 |',
+        '|---|---|---|---|---|',
+        '| faithful 如实上架 | 正常售卖、要过审、要报活动 | 按真实规格（如一物一规格） | 按真实定价 | 按真实可售量 |',
+        '| generic 通用链接 | 直播过款/测款、一条链接挂多个编号 | 规格类型「版本」+ 多个编号 | 所有编号统一价 | 常先留空或 0，开播前补 |',
+        '',
+        listingMode === 'generic'
+          ? [
+              '**通用链接执行要点：**',
+              '1. 规格类型名填「版本」，再在规格值输入框（`input[placeholder="请输入版本"]`）里逐行填编号。',
+              `2. 本次 ${specValues.length} 个编号——**填之前先把编号列表给用户确认**（数量决定 SKU 行数，填错要逐行删）。`,
+              '3. 行数多时用 `chrome_evaluate` 批量赋值：**必须用原生 value setter + 派发 `input` 事件**，直接改 `.value` 对 React 受控组件无效。',
+              '4. 价格用顶部「批量设置」填统一价，再抽查首行与末行（`chrome_assert`）。',
+              '5. 库存留空要**明确告知用户「库存为 0/空，买家下单会失败」**，不能默认用户知道。',
+              '6. 详情见 `oil_reference("04")`。',
+            ].join('\n')
+          : '**如实上架执行要点：** 一物一链接，规格按真实值填，价格与库存按实际可售量填；资质（标准号/许可证号/备案文号）必须与实物一致。',
+        '',
+        '## 三、填写模式说明',
         '- **required（默认）**：只填标「必填」的字段，其余留空。最稳，驳回率最低，但商品信息偏少，可能影响搜索曝光与转化。',
         '- **full**：把资料包里拿到的值尽量全部填上，信息更完整、更利于搜索匹配，但选填项填错的机会也更多（尤其下拉属性）。',
         '- 想改模式：重新调本工具传 `fill_mode="full"` 或 `"required"`；也可以在清单里按用户临时指令逐项决定。',
         '',
         '> 必填项的判定是**按抖音商品发布页通用规则**给的（标题/品牌/类目/净含量/生产企业/标准号/许可证号/价格/库存）。**实际上架时以后台页面标了红星 `*` 的为准**——如果后台把某个选填项标成必填，或某类目豁免了某项，以页面为准，不要照本表硬填。',
         '',
-        '## 三、图片槽位',
+        '## 四、图片槽位',
         images.length
           ? ['| 槽位 | 主题 | 文件 |', '|---|---|---|', ...images.map((i) => `| 第${i.slot}张 | ${i.theme} | 【待指定文件路径】 |`)].join('\n')
           : '资料包无 03-主图五图规划.md，需先生成。',
         '',
-        '## 四、执行纪律',
+        '## 五、执行纪律',
         '1. 标「直接填」的字段：助手用 `chrome_fill` 定位输入框后直接填入，填完用 `chrome_assert` 复核。',
         '2. 标「须确认后填」的字段：**先展示值给用户确认，得到答复后再填**。',
         '3. 标「本模式不填」的字段：跳过。用户临时要求补填时再填。',
@@ -1442,7 +1575,7 @@ export function apply(ctx) {
         '7. 登录态失效或出现验证码时立即停止，交还用户（`chrome_snapshot` 的 `challenge` 字段非空即表示有人机校验）。',
         '8. `STALE_ELEMENT` → 重新 `chrome_snapshot` 拿新 ref，不要复用旧 ref 或猜坐标。',
         '',
-        '## 五、JSON 规格（可直接喂给自动化脚本）',
+        '## 六、JSON 规格（可直接喂给自动化脚本）',
         '```json',
         JSON.stringify(spec, null, 2),
         '```',
@@ -1453,19 +1586,30 @@ export function apply(ctx) {
 
   register({
     name: 'oil_listing_plan',
-    description: '生成抖音小店上架的**可执行操作清单**：每步写清用哪个 chrome_* 工具、定位什么控件（ref/selector）、填什么值、哪些必须停下等人工确认。配合 oil_fill_spec 的字段规格使用，助手据此真正驱动浏览器填表（半自动：五项红线人工确认，提交按钮由用户点）。',
+    description: '生成抖音小店上架的**可执行操作清单**：每步写清用哪个 chrome_* 工具、定位什么控件（ref/selector）、填什么值、哪些必须停下等人工确认。支持两种上架模式：faithful=如实上架（一物一链接）/ generic=通用链接（一条链接挂多个「版本」编号、统一价）。配合 oil_fill_spec 的字段规格使用，助手据此真正驱动浏览器填表（半自动：五项红线人工确认，提交按钮由用户点）。',
     parameters: {
       product: { type: 'string', description: '商品名/品类。' },
       package_dir: { type: 'string', description: '资料包目录（来自 oil_build_package）。' },
       platform_url: { type: 'string', description: '抖音商家后台商品发布页地址；不填则用占位提示。' },
       spec_file: { type: 'string', description: '可选：oil_fill_spec 导出的 JSON 规格路径，用于把真实字段值嵌进清单。' },
       fill_mode: { type: 'string', description: '填写模式：required=只填必填项 / full=尽量详细全填 / ask=先扫描页面必填项再问用户（默认 ask）。' },
+      listing_mode: { type: 'string', description: '上架模式：faithful=如实上架（一物一链接，默认）/ generic=通用链接（一条链接挂多个「版本」编号、统一价、销量评价累计）。用户说「通用链接」「过款链接」时传 generic。' },
+      spec_start: { type: 'string', description: 'generic 模式：编号起始值，如 01 或 A01。默认 01。' },
+      spec_end: { type: 'string', description: 'generic 模式：编号结束值，如 50 或 A10。默认 50。' },
+      spec_count: { type: 'number', description: 'generic 模式：编号总数（给了就以它为准）。' },
+      spec_price: { type: 'string', description: 'generic 模式：所有编号的统一价。' },
     },
     output: TEXT_OUTPUT,
     async execute(args) {
       const product = String(args.product || '商品').trim()
       const url = String(args.platform_url || 'https://fxg.jinritemai.com/（抖音商家后台，以实际入口为准）')
       const pkg = String(args.package_dir || '（资料包目录，来自 oil_build_package）')
+      const listingMode = String(args.listing_mode || 'faithful').trim().toLowerCase() === 'generic' ? 'generic' : 'faithful'
+      const modeInfo = LISTING_MODES[listingMode]
+      const specValues = listingMode === 'generic'
+        ? specValueList({ start: args.spec_start, end: args.spec_end, count: args.spec_count })
+        : []
+      const specPriceArg = String(args.spec_price || '').trim()
 
       let spec = null
       const specFile = String(args.spec_file || '').trim()
@@ -1491,19 +1635,38 @@ export function apply(ctx) {
           ? '**required**：只填必填项，其余留空（最稳，驳回率最低，但商品信息偏少）'
           : '**ask（默认）**：先用 `chrome_content` 读后台页面表单，找出所有标红星 `*` 的必填项，把清单给用户看，**问一句「只填必填项，还是把拿到的都详细填」**，再按用户答复执行'
 
+      const specLabel = listingMode === 'generic'
+        ? `版本 ×${specValues.length}（${specValues.length ? specValues[0] + '…' + specValues[specValues.length - 1] : '生成失败'}），统一价 ${specPriceArg || (hasSpec ? val('价格') : '【待补】')}`
+        : (hasSpec ? `到手价 ${val('价格')}；规格 ${val('净含量/规格')}` : '（取 05-定价与SKU.md）')
+
       const steps = [
         [1, '打开商家后台并进入「商品发布」页', '`chrome_tabs` 找已登录标签页 → `chrome_claim` 占用 → `chrome_navigate` 进发布页（新开页用 `chrome_open` 带 group）', url, '确认已登录正确店铺账号；登录失效或验证码时立即停止'],
         [2, '选择商品类目', '`chrome_find` 按 role/name 找类目选择器 → `chrome_click` 展开 → `chrome_snapshot` 读候选 → `chrome_click` 目标类目', hasSpec ? val('类目') : '（依据资料包 08/01 判定）', '**红线①** 类目必须人工确认——错放会驳回或降权，尤其「内衣」等定向邀约类目不要误选'],
         [3, '填写商品标题', '`chrome_fill`（ref 定位标题输入框）直接填入 → `chrome_assert` 断言值已写入', hasSpec ? val('商品标题') : '（取 02-标题方案.md 候选一）', '**须确认**：无极限词、无他人商标、字数在平台上限内'],
         [4, '上传主图 5 张', '`chrome_click` 上传区（元素不在 DOM 时带 `chooser=true`）→ `chrome_upload` 传 path/paths；原生文件框直接给 ref 传 path', '按 03-主图五图规划.md 的槽位顺序', '**须确认**：图片清晰、版权合规（自拍/授权/官方图）、顺序正确、无他人商标露出'],
         [5, '填写详情页', '`chrome_fill` 写入富文本（注意：多数编辑器只吃纯文本，格式会丢，必要时改用 `chrome_evaluate` 注入 HTML）', '（取 04-详情页文案.md；含【待补】的段落跳过）', '**须确认**：无虚假宣传、无绝对化用语、参数与实物一致'],
-        [6, '设置 SKU 规格与价格', '`chrome_snapshot` 读 SKU 表格行 → 逐格 `chrome_fill` → 每格 `chrome_assert` 复核', hasSpec ? `到手价 ${val('价格')}；规格 ${val('净含量/规格')}` : '（取 05-定价与SKU.md）', '**红线②** 价格/划线价/促销价必须人工确认——填错是真实经营损失'],
-        [7, '设置库存', '`chrome_fill` 库存输入框 → `chrome_assert` 复核', hasSpec ? val('库存') : '（人工给定）', '**红线③** 库存必须真实，虚假库存违规'],
-        [8, '填写商品属性（品牌/净含量/生产企业/标准号等）', '`chrome_content` 读属性区全部标签与红星 → 文本框 `chrome_fill`；原生下拉 `chrome_select`；自定义下拉 `chrome_click` 展开再 `chrome_click` 选项', hasSpec ? ['品牌', '净含量/规格', '香型', '生产企业', '产地', '执行标准号', '生产许可证号'].map((k) => `${k}=${val(k)}`).join('；') : '（取 08-商品属性（必填项）.md）', '**红线④** 资质类字段（标准号/许可证号）必须与实物一致，缺则留空不猜填'],
-        [9, '设置运费模板与售后', '`chrome_select`（原生下拉）或 `chrome_click` 展开后选值', '选择已有模板', '**须确认**：运费规则与包邮条件'],
-        [10, '保存草稿并自查', '`chrome_click`「保存草稿」→ `chrome_assert`/`chrome_wait_response` 确认保存成功 → `chrome_content` 复核全部字段 → 汇总缺项给用户', '汇总【待补】项与红线项当前值', '**须确认**：所有【待补】项是否补齐'],
-        [11, '提交审核', '**不执行**。把最终状态汇报给用户，由用户本人点击提交', '—', '**红线⑤** 提交按钮由用户点击，助手绝不代点'],
-      ]
+        listingMode === 'generic'
+          ? [6, '设置规格类型与编号', '先 `chrome_fill` 规格类型名「版本」→ 取 `input[placeholder="请输入版本"]` 数组 → 用 `chrome_evaluate` 批量赋值（**原生 value setter + 派发 input 事件**，直接改 `.value` 对 React 无效）→ `chrome_content` 复核行数与值', specLabel, '**须确认**：编号列表与数量先给用户过一遍——数量决定 SKU 行数，填错要逐行删']
+          : [6, '设置 SKU 规格与价格', '`chrome_snapshot` 读 SKU 表格行 → 逐格 `chrome_fill` → 每格 `chrome_assert` 复核', specLabel, '**红线②** 价格/划线价/促销价必须人工确认——填错是真实经营损失'],
+        listingMode === 'generic'
+          ? [7, '设置统一价（所有编号同价）', '优先用顶部「批量设置」`chrome_fill` 填统一价 → 抽查首行与末行 `chrome_assert`', specPriceArg || (hasSpec ? val('统一价') : '【待补】'), '**红线②** 统一价填错 = 整条链接所有 SKU 都错，必须人工确认']
+          : [7, '设置库存', '`chrome_fill` 库存输入框 → `chrome_assert` 复核', hasSpec ? val('库存') : '（人工给定）', '**红线③** 库存必须真实，虚假库存违规'],
+        listingMode === 'generic'
+          ? [8, '设置库存（通用链接常先留空）', '`chrome_fill` 库存输入框；若留空则跳过 → 记录当前状态用于汇报', hasSpec ? val('库存') || '（留空）' : '（留空或 0）', '**红线③** 留空必须**明确告知用户「库存为 0/空，买家下单会失败」**，不能默认用户知道']
+          : [8, '填写商品属性（品牌/净含量/生产企业/标准号等）', '`chrome_content` 读属性区全部标签与红星 → 文本框 `chrome_fill`；原生下拉 `chrome_select`；自定义下拉 `chrome_click` 展开再 `chrome_click` 选项', hasSpec ? ['品牌', '净含量/规格', '香型', '生产企业', '产地', '执行标准号', '生产许可证号'].map((k) => `${k}=${val(k)}`).join('；') : '（取 08-商品属性（必填项）.md）', '**红线④** 资质类字段（标准号/许可证号）必须与实物一致，缺则留空不猜填'],
+        listingMode === 'generic'
+          ? [9, '填写商品属性（品牌/净含量/生产企业/标准号等）', '`chrome_content` 读属性区全部标签与红星 → 文本框 `chrome_fill`；原生下拉 `chrome_select`；自定义下拉 `chrome_click` 展开再 `chrome_click` 选项', hasSpec ? ['品牌', '净含量/规格', '香型', '生产企业', '产地', '执行标准号', '生产许可证号'].map((k) => `${k}=${val(k)}`).join('；') : '（取 08-商品属性（必填项）.md）', '**红线④** 资质类字段（标准号/许可证号）必须与实物一致，缺则留空不猜填']
+          : [9, '设置运费模板与售后', '`chrome_select`（原生下拉）或 `chrome_click` 展开后选值', '选择已有模板', '**须确认**：运费规则与包邮条件'],
+        listingMode === 'generic'
+          ? [10, '设置运费模板与售后', '`chrome_select`（原生下拉）或 `chrome_click` 展开后选值', '选择已有模板', '**须确认**：运费规则与包邮条件']
+          : [10, '保存草稿并自查', '`chrome_click`「保存草稿」→ `chrome_assert`/`chrome_wait_response` 确认保存成功 → `chrome_content` 复核全部字段 → 汇总缺项给用户', '汇总【待补】项与红线项当前值', '**须确认**：所有【待补】项是否补齐'],
+        listingMode === 'generic'
+          ? [11, '保存草稿并自查', '`chrome_click`「保存草稿」→ `chrome_assert`/`chrome_wait_response` 确认保存成功 → `chrome_content` 复核全部字段 → 汇总缺项给用户', '汇总【待补】项与红线项当前值', '**须确认**：所有【待补】项是否补齐；库存是否为空']
+          : [11, '提交审核', '**不执行**。把最终状态汇报给用户，由用户本人点击提交', '—', '**红线⑤** 提交按钮由用户点击，助手绝不代点'],
+        listingMode === 'generic'
+          ? [12, '提交审核', '**不执行**。把最终状态汇报给用户，由用户本人点击提交', '—', '**红线⑤** 提交按钮由用户点击，助手绝不代点']
+          : null,
+      ].filter(Boolean)
 
       const rows = steps
         .map((s) => `| ${s[0]} | ${s[1]} | ${s[2]} | ${String(s[3]).replace(/\|/g, '/')} | ${s[4]} |`)
@@ -1515,6 +1678,7 @@ export function apply(ctx) {
         `商品：${product}`,
         `资料包：${pkg}`,
         `后台入口：${url}`,
+        `**上架模式：${modeInfo.label}（${listingMode}）** —— ${modeInfo.summary}`,
         `填写模式：${modeNote}`,
         hasSpec ? `字段规格：已载入 ${specFile}（必填 ${spec.summary?.required ?? '?'} 项 / 可填 ${spec.summary?.ready ?? '?'} 项 / 待补 ${spec.summary?.missing ?? '?'} 项）` : '字段规格：未载入（建议先跑 oil_fill_spec 生成 JSON 规格，清单会嵌入真实值）',
         '',
@@ -1628,7 +1792,7 @@ export function apply(ctx) {
 
   register({
     name: 'oil_selfcheck',
-    description: '插件结构自检：核对必备文件、6 套模板、3 篇上架参考、6 篇做图编排参考、人格文件是否齐全。安装后或改动后调用。',
+    description: '插件结构自检：核对必备文件、6 套模板、4 篇上架参考、6 篇做图编排参考、人格文件是否齐全。安装后或改动后调用。',
     parameters: {},
     output: TEXT_OUTPUT,
     async execute() {
@@ -1642,7 +1806,7 @@ export function apply(ctx) {
       const tpls = existsSync(TPL_DIR) ? readdirSync(TPL_DIR).filter((f) => f.endsWith('.md')) : []
       const imgRefs = existsSync(IMAGE_REF_DIR) ? readdirSync(IMAGE_REF_DIR).filter((f) => f.endsWith('.md')) : []
       const missing = must.filter((f) => !existsSync(join(ROOT, f)))
-      const ok = missing.length === 0 && refs.length >= 3 && tpls.length === 6 && imgRefs.length === 6
+      const ok = missing.length === 0 && refs.length >= 4 && tpls.length === 6 && imgRefs.length === 6
       const cfg = readImageApiConfig()
       return [
         '# 插件结构自检',
@@ -1653,7 +1817,7 @@ export function apply(ctx) {
         '|---|---|---|',
         ...rows,
         '',
-        `上架参考：${refs.length}/3 篇；模板：${tpls.length}/6 套；做图编排参考：${imgRefs.length}/6 篇。`,
+        `上架参考：${refs.length}/4 篇；模板：${tpls.length}/6 套；做图编排参考：${imgRefs.length}/6 篇。`,
         `生图接口：${resolveApiKey(cfg) && resolveApiBase(cfg) ? '已配置' : '未配置（图片依赖搜索/自拍/官方图，或走提示词包导出）'}。`,
         `工具数：24 个（含 oil_source_product 联网找资料+图、oil_parse_label 包装解析、oil_fill_spec 填表规格、oil_listing_plan 可执行清单）。`,
         missing.length ? `缺失必备文件：${missing.join('、')}` : '必备文件齐全。',

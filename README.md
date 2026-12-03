@@ -1,4 +1,4 @@
-# 一图上架助手（one-image-listing）
+﻿# 一图上架助手（one-image-listing）
 
 一个 DeepSeek Harness（DSH）宿主插件：从**一张商品照片**出发，完成商品识别 → 联网找资料与素材 → **优先搜网上成品商品图** →（成品图不足、经用户同意后）走**电商套图编排**做 AI 补图 → 生成上架资料包 → 半自动上架到抖音小店。
 
@@ -30,7 +30,7 @@ plugin_manager install_bundle target=<本目录绝对路径>
 | 4 | **网上资料不够时**，才把包装文字原样解析成字段补齐（含他人商标扫描） | `oil_parse_label` |
 | 5 | **图不够时**，先出缺口清单并**问用户能否自己拍照提供**；用户明确说不能提供且同意张数后，才走 AI 做图编排 | `oil_image_plan` → `oil_image_brief` → `oil_image_lock` → `oil_image_prompt` → `oil_image_qa` → `oil_image_generate` / `oil_image_export` |
 | 6 | 生成完整上架资料包并落盘 | `oil_build_package` |
-| 7 | 出**机器可执行填表规格** + 可执行上架清单，助手据此驱动浏览器填表 | `oil_fill_spec` → `oil_listing_plan` |
+| 7 | 出**机器可执行填表规格** + 可执行上架清单（先选 `listing_mode`：如实上架 / 通用链接），助手据此驱动浏览器填表 | `oil_fill_spec` → `oil_listing_plan` |
 
 ## 三条优先级（违反即为错误）
 
@@ -57,7 +57,7 @@ plugin_manager install_bundle target=<本目录绝对路径>
 | 知识 | `oil_method` | 商品上架方法论（选品三查/定价/标题/主图五槽位/详情/批量上货/合规） |
 | 知识 | `oil_role` | 商品上架师人格 |
 | 知识 | `oil_template` | 6 套模板（profile/title/images/detail/pricing/checklist） |
-| 知识 | `oil_reference` | 3 篇上架参考（01合规与图片版权 / 02抖音上架流程 / 03淘宝优先取图工作流） |
+| 知识 | `oil_reference` | 4 篇上架参考（01合规与图片版权 / 02抖音上架流程 / 03淘宝优先取图工作流 / 04通用链接上架模式） |
 | 知识 | `oil_image_ref` | 6 篇做图编排参考按需读（场景/工艺/风格黑名单/套图锁/漏斗/平台约束） |
 | 流水线 | `oil_profile` | 识别线索 → 结构化档案 + 三组搜索词 + 下一步指引 |
 | 流水线 | `oil_source_product` | **第 3 步主入口**：一次并行找真实现成资料 + 主图 + 详情图，输出缺口清单与下一步 |
@@ -73,8 +73,8 @@ plugin_manager install_bundle target=<本目录绝对路径>
 | 做图编排 | `oil_image_generate` | 按编排提示词调 API 出图（API 模式，未配置则降级） |
 | 维护 | `oil_set_image_api` | 配置生图接口（支持环境变量 IMAGE_API_BASE/IMAGE_API_KEY/IMAGE_MODEL） |
 | 维护 | `oil_build_package` | 生成完整资料包（6 文件 + README） |
-| 维护 | `oil_fill_spec` | 资料包 → **机器可执行填表规格**（JSON + 字段对照表 + 红线标记），可落盘 |
-| 维护 | `oil_listing_plan` | 抖音上架 **11 步可执行清单**（每步写明 chrome_* 动作、要填的值、红线停点） |
+| 维护 | `oil_fill_spec` | 资料包 → **机器可执行填表规格**（JSON + 字段对照表 + 红线标记），支持 `listing_mode` 两种上架模式 |
+| 维护 | `oil_listing_plan` | 抖音上架 **可执行清单**（每步写明 chrome_* 动作、要填的值、红线停点；generic 模式含规格编号批量填法） |
 | 维护 | `oil_delegate` | 启动子上架师子智能体 |
 | 维护 | `oil_selfcheck` | 结构自检 |
 
@@ -83,8 +83,28 @@ plugin_manager install_bundle target=<本目录绝对路径>
 `oil_fill_spec` → `oil_listing_plan` → 助手用 **dsh-chrome-use 的 `chrome_*` 工具**在真实 Chrome 里填表。
 
 1. **`oil_fill_spec`** 读资料包，把每个字段解析成 `{后台标签, 值, 来源文件, 是否必填, 是否红线, 本次执行}`，输出对照表 + JSON；`fill_mode` 支持 `required`/`full`，`out_file` 可把 JSON 落盘。
-2. **`oil_listing_plan`** 产出 11 步清单，每步写明用哪个 `chrome_*` 工具、定位什么控件、填什么值；传 `spec_file` 时会把真实字段值嵌进清单；`fill_mode` 支持 `required`/`full`/`ask`（默认 ask）。
+2. **`oil_listing_plan`** 产出可执行清单（faithful 11 步 / generic 12 步），每步写明用哪个 `chrome_*` 工具、定位什么控件、填什么值；传 `spec_file` 时会把真实字段值嵌进清单；`fill_mode` 支持 `required`/`full`/`ask`（默认 ask）。
 3. 助手执行时**先 `chrome_content`/`chrome_snapshot` 读页面结构（红星标记直接可读），再 `chrome_fill`/`chrome_click`/`chrome_select`/`chrome_upload` 填，每步 `chrome_assert` 复核**。不做桌面截图猜坐标。
+
+### 两种上架模式（先选一种）
+
+`oil_fill_spec` 和 `oil_listing_plan` 都接受 `listing_mode`：
+
+| 模式 | 参数 | 适用 | 规格 | 价格 | 库存 |
+|---|---|---|---|---|---|
+| **如实上架** | `faithful`（默认） | 正常售卖、要过审、要报活动 | 按真实规格（一物一规格） | 按真实定价 | 按真实可售量 |
+| **通用链接** | `generic` | 直播过款/测款、一条链接挂多个编号 | 规格类型「版本」+ 多个编号 | 所有编号统一价 | 常先留空或 0，开播前补 |
+
+通用链接的作用是把多个编号（01、02…）挂在**同一条链接**下，销量与评价都累计在这一条上。编号生成支持三种写法：
+
+| 参数 | 写法 | 结果 |
+|---|---|---|
+| `spec_start` + `spec_end` | `01` / `50` | `01 02 … 50` |
+| 带字母前缀 | `A01` / `A10` | `A01 A02 … A10` |
+| 纯字母 | `A` / `E` | `A B C D E` |
+| 只给总数 | `spec_count=30` | 从起始值连续 30 个 |
+
+**编号列表填表前会先给你确认**——数量决定 SKU 行数，填错要逐行删。行数多时用 `chrome_evaluate` 批量赋值，且必须用**原生 value setter + 派发 `input` 事件**（直接改 `.value` 对 React 受控组件无效）。通用链接的库存常先留空，**留空时助手会明确告诉你「买家下单会失败」**。详见 `oil_reference("04")`。
 
 ### 填写范围先确认（重要）
 
@@ -113,7 +133,7 @@ plugin_manager install_bundle target=<本目录绝对路径>
 
 ## 参考与模板
 
-- **上架参考 3 篇**：01 上架合规与图片版权、02 抖音小店上架流程、03 淘宝优先取图工作流（优先级/登录处理/抽详情长图表达式/三查/上传绕过/常见坑）。
+- **上架参考 4 篇**：01 上架合规与图片版权、02 抖音小店上架流程、03 淘宝优先取图工作流（优先级/登录处理/抽详情长图表达式/三查/上传绕过/常见坑）、04 通用链接上架模式（两种模式对比/实测页面结构/编号生成/填表要点/红线）。
 - **做图编排参考 6 篇**（`oil_image_ref` 按需读，不一次全读）：
   - `scenarios`：39 场景路由 + 五类提示词骨架
   - `craft`：五要素组装 + 5-slot + 文字三招 + 编辑保真 + 反 AI 感 + 一轮一改
@@ -157,7 +177,7 @@ one-image-listing/
 ├── locale/{zh,en}.json
 ├── data/
 │   ├── listing-method.md      # 上架方法论（8 节）
-│   ├── references/            # 3 篇上架参考
+│   ├── references/            # 4 篇上架参考
 │   ├── templates/             # 6 套模板
 │   └── image-refs/            # 6 篇电商做图编排参考
 ├── presets/
