@@ -1,12 +1,56 @@
 # one-image-listing bundle patch
 #
-# 只挂本插件自己的行。浏览器操作（dsh-chrome-use）与 AI 生图（dsh-image-gen）
-# 通过 package.json 的 dependencies 随包安装，但**不在本 patch 里再插一行**：
-# 这两个包各自也会 insert 同名行，若本包先于它们挂载就会重复挂载，
-# 而重复挂载会让整棵插件树启动失败（duplicate prefix route）。
+# 本文件挂三行：本插件自己 + 它依赖的两个能力包（浏览器操作、AI 生图）。
+# 目标是「装一个包即可用」——在还没单独装过这两个包的机器上，装上本插件
+# 它们就一起被挂载，工具直接出现在工具列表里。
 #
-# 需要在一台还没有这两个包的机器上开箱可用时，把
-# cordis.patch.standalone.yml 的内容并入本文件（见 README「依赖与可选独立挂载」）。
+# ── 为什么可以无条件写这两行（不会重复挂载）─────────────────────────
+# 1. 挂载行的 id 与那两个包自己的 cordis.patch.yml 里用的 id **完全一致**：
+#      dsh-chrome-use → id: dsh-chrome-use
+#      dsh-image-gen  → id: image-gen
+# 2. 多个 bundle 层叠加时，同 id 的行会在挂载阶段按 id 去重
+#    （EntryGroup.update: Object.fromEntries(config.map(o => [o.id, o]))），
+#    **最后一个胜出，只会创建一个 Entry**，不会产生两个实例。
+# 3. 所以：那台机器已经单独装过这两个包时，它们自己的行会覆盖这里的行
+#    （它们的 config 更权威）；没装过时，这里的行负责把它们挂起来。
+#    两种情况都正常，不需要手动改本文件。
+#
+# ── 一个已知边界：行序 ─────────────────────────────────────────
+# 去重是「整行取最后一条」，不是深合并。若某台机器上本包在
+# dsh.profile.bundles 里排在 dsh-image-gen **之后**，本包这条精简行会覆盖
+# 掉那边写好的完整 config（模型/端点/水印）。后果是回落到该包默认值，
+# 不会崩、不会重复挂载，但用户的个性化配置需要重填。
+# 规避：装完本插件后看一眼插件面板里 image-gen 行的 config 是否还在；
+# 若被覆盖，删掉本文件里那两行（或加 disabled: true）再重启即可。
+# 本包排在前面时（先装本插件、或 profile 默认顺序）没有这个问题。
+#
+# ── 不想让本插件代挂某一项时 ─────────────────────────────────────
+# 给对应行加 `disabled: true` 即可（插件面板里关掉也会写回同 id 的 disabled）。
+# 适合：你已经单独装了、想自己管理版本或配置。
+#
+# ── 密钥 ────────────────────────────────────────────────────────
+# 这里不含任何密钥。生图 Key 走宿主凭据（$DSH_HOME/.credentials.yaml 的
+# ARK_API_KEY）或 dsh-image-gen 自己的设置；**不要把 Key 写进本文件**。
+#
+# 包名解析：这两个包在 package.json 的 dependencies 里，profile 的
+# dependencyClosure 会把已选 bundle 的传递依赖收进运行时解析表，因此这里的
+# name 能直接解析到，无需绝对路径。
 - insert:
     - id: one-image-listing
       name: one-image-listing
+
+    # 浏览器操作：chrome_snapshot / chrome_content / chrome_fill / chrome_click /
+    # chrome_select / chrome_upload / chrome_assert —— 第 7 步驱动抖店后台填表。
+    # 装好后需在 Chrome 里配对 dsh-chrome-use 扩展，否则 chrome_* 会报未连接。
+    - id: dsh-chrome-use
+      name: dsh-chrome-use
+
+    # AI 生图：generate_image / generate_images / edit_image / decompose_image_layers
+    # —— 第 5 步「网上成品图不足 + 用户明确不能提供照片 + 同意张数」之后才用。
+    #
+    # **刻意不写 config**：同 id 行去重时「最后一个胜出」，若这里带 config，
+    # 在 bundles 顺序把本包排到 dsh-image-gen 之后的情况下，会覆盖掉用户已经
+    # 配好的模型/端点/水印设置（那些设置更权威）。留空 = 完全沿用该包自己的
+    # 配置与默认值；没配过时它自己会提示去填。
+    - id: image-gen
+      name: dsh-image-gen

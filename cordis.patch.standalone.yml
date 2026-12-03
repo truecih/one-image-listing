@@ -1,26 +1,25 @@
-# one-image-listing · 可选独立挂载补丁
+# one-image-listing · 旧「可选独立挂载补丁」（已废弃）
 #
-# 用途：在一台**还没装** dsh-chrome-use / dsh-image-gen 的机器上，让本插件
-# 自己把这两个能力挂起来，做到装一个包就可用。
+# ⚠ 本文件从 v1.2.0 起不再需要，保留只为兼容旧安装说明。
 #
-# 用法：把下面两条 insert 行**并入** cordis.patch.yml 的 insert 列表
-# （追加在 one-image-listing 行之后），然后安装本插件。
+# 以前的做法是：主 patch 只挂本插件自己，想在没装依赖包的机器上开箱可用时，
+# 手动把下面两行并入 cordis.patch.yml。
 #
-# 注意：若 profile 里已经装了这两个包（它们各自的 patch 也会插入同名行），
-# **不要再并入这两行**，否则重复挂载会让整棵插件树启动失败
-# （duplicate prefix route / tool already registered）。
-# 判断方法：插件面板里已有 chrome 相关行或 image-gen 行，就说明已装。
+# 现在 cordis.patch.yml **已经默认包含这两行**，无需任何手动操作：
+#   - 没装过 dsh-chrome-use / dsh-image-gen 的机器 → 本包负责把它们挂起来
+#   - 已单独装过的机器 → 同 id 行在挂载阶段去重（最后一个胜出），不会重复挂载
 #
-# 两个包都从 npm 安装，不需要本地路径；config 里不含任何密钥——
-# 生图的 API Key 走宿主凭据（$DSH_HOME/.credentials.yaml 的 ARK_API_KEY
-# 或插件设置里填），**不要写在这个文件里，也不要提交到仓库**。
-- insert:
-    - id: dsh-chrome-use
-      name: dsh-chrome-use
-    - id: image-gen
-      name: dsh-image-gen
-      config:
-        provider: seedream
-        seedreamBaseURL: https://ark.cn-beijing.volces.com/api/v3
-        seedreamModel: doubao-seedream-5-0-flash-260915
-        seedreamOutputFormat: png
+# 所以：**不要**再把下面的内容复制进 cordis.patch.yml，那只会多出重复行。
+#
+# 反过来，如果你不想让本插件代挂某一项（想自己管理版本/配置），
+# 去 cordis.patch.yml 给对应行加 `disabled: true`，或直接在插件面板里关掉它。
+#
+# 参考内容（仅供对照，勿直接使用）：
+# - insert:
+#     - id: dsh-chrome-use
+#       name: dsh-chrome-use
+#     - id: image-gen
+#       name: dsh-image-gen
+#
+# 密钥说明：任何情况下都不要把生图 API Key 写进 patch 文件或提交到仓库。
+# Key 走宿主凭据（$DSH_HOME/.credentials.yaml 的 ARK_API_KEY）或插件设置。

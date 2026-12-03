@@ -15,20 +15,28 @@ const PERSONA_FILE = join(ROOT, 'presets', 'ecommerce-listing-specialist.txt')
 const CONFIG_FILE = join(ROOT, 'local-config.json')
 
 // ---- 随包依赖：浏览器操作与 AI 生图 ----------------------------------------
-// 这两个能力由本包 package.json 的 dependencies 带上，装本插件即一并安装；
-// 它们各自的 bundle patch 负责挂载，本包不重复插行（重复挂载会让整棵插件树启动失败）。
+// 这两个能力由本包 package.json 的 dependencies 带上（装本插件即下载代码），
+// 并由本包 cordis.patch.yml 里的同 id 挂载行负责**挂起来**（装一个包即可用）。
+//
+// 为什么同 id 行不会重复挂载：多个 bundle 层叠加时，挂载阶段按 id 去重
+// （EntryGroup.update 用 Object.fromEntries(config.map(o => [o.id, o]))），
+// 最后一个胜出、只创建一个实例。所以「本包代挂」与「用户已单独装」共存安全。
 const DEPENDENCIES = [
   {
     pkg: 'dsh-chrome-use',
+    entryId: 'dsh-chrome-use',
     label: '浏览器操作',
     provides: 'chrome_snapshot / chrome_content / chrome_fill / chrome_click / chrome_select / chrome_upload / chrome_assert',
     usedFor: '第 7 步驱动抖店后台填表',
+    note: '装好后需在 Chrome 里配对扩展，否则 chrome_* 报未连接',
   },
   {
     pkg: 'dsh-image-gen',
+    entryId: 'image-gen',
     label: 'AI 生图',
     provides: 'generate_image / generate_images / edit_image / decompose_image_layers',
     usedFor: '第 5 步用户同意后的 AI 补图',
+    note: '需要宿主 ARK_API_KEY（或该插件自己的设置）',
   },
 ]
 
@@ -52,6 +60,39 @@ function resolveDependency(pkg) {
     if (existsSync(dir)) return { ok: true, at: dir }
   }
   return { ok: false, at: '' }
+}
+
+// 判断本包 patch 里的代挂行是否真的生效：读 profile 的 bundles 列表与
+// 用户 patch 层，看对应 id 是否被 disabled。只读，不改任何文件。
+function mountState(entryId) {
+  const out = { inBundles: false, disabled: null, patchPath: '' }
+  const dirs = []
+  const pd = process.env.DSH_PROFILE_DIR
+  if (pd) dirs.push(pd)
+  const home = process.env.DSH_HOME
+  if (home) for (const p of ['desktop', 'default']) dirs.push(join(home, 'profiles', p))
+  for (const dir of dirs) {
+    const pkgFile = join(dir, 'package.json')
+    if (!out.inBundles && existsSync(pkgFile)) {
+      try {
+        const j = JSON.parse(readFileSync(pkgFile, 'utf8'))
+        const list = j?.dsh?.profile?.bundles
+        if (Array.isArray(list)) out.inBundles = list.length > 0
+      } catch { /* 读不到就当未知 */ }
+    }
+    const patch = join(dir, 'cordis.patch.yml')
+    if (!out.patchPath && existsSync(patch)) {
+      out.patchPath = patch
+      try {
+        // 只看用户 patch 层里对同一 id 的 disabled 覆盖（整行覆盖语义）
+        const text = readFileSync(patch, 'utf8')
+        const re = new RegExp(`-\\s*id:\\s*${entryId}\\s*\\n(?:[ \\t]+[^\\n]*\\n)*?[ \\t]+disabled:\\s*(true|false)`, 'm')
+        const hit = text.match(re)
+        if (hit) out.disabled = hit[1] === 'true'
+      } catch { /* 忽略 */ }
+    }
+  }
+  return out
 }
 
 // 生图密钥：先看插件自己的配置/环境变量，再回退到宿主凭据里的 ARK_API_KEY
@@ -1875,7 +1916,7 @@ export function apply(ctx) {
       const tpls = existsSync(TPL_DIR) ? readdirSync(TPL_DIR).filter((f) => f.endsWith('.md')) : []
       const imgRefs = existsSync(IMAGE_REF_DIR) ? readdirSync(IMAGE_REF_DIR).filter((f) => f.endsWith('.md')) : []
       const missing = must.filter((f) => !existsSync(join(ROOT, f)))
-      const deps = DEPENDENCIES.map((d) => ({ ...d, ...resolveDependency(d.pkg) }))
+      const deps = DEPENDENCIES.map((d) => ({ ...d, ...resolveDependency(d.pkg), mount: mountState(d.entryId) }))
       const cfg = readImageApiConfig()
       const hasKey = Boolean(resolveApiKey(cfg) && resolveApiBase(cfg))
       const ok = missing.length === 0 && refs.length >= 4 && tpls.length === 6 && imgRefs.length === 6
@@ -1891,13 +1932,21 @@ export function apply(ctx) {
         `上架参考：${refs.length}/4 篇；模板：${tpls.length}/6 套；做图编排参考：${imgRefs.length}/6 篇。`,
         `工具数：24 个（含 oil_source_product 联网找资料+图、oil_parse_label 包装解析、oil_fill_spec 填表规格、oil_listing_plan 可执行清单）。`,
         '',
-        '## 随包依赖（装本插件即带上；密钥不入包）',
-        '| 依赖包 | 状态 | 提供的能力 | 本插件用途 |',
-        '|---|---|---|---|',
-        ...deps.map((d) => `| ${d.pkg} | ${d.ok ? '✓ 可用' : '✗ 未找到'} | ${d.provides} | ${d.usedFor} |`),
+        '## 随包依赖（代码随本包装；挂载行在 cordis.patch.yml 里；密钥不入包）',
+        '| 依赖包 | 代码 | 挂载行 id | 是否被关掉 | 提供的能力 | 本插件用途 |',
+        '|---|---|---|---|---|---|',
+        ...deps.map((d) => {
+          const off = d.mount.disabled === true ? '✗ 已关掉' : (d.mount.disabled === false ? '✓ 启用' : '· 未显式设置')
+          return `| ${d.pkg} | ${d.ok ? '✓ 已下载' : '✗ 未找到'} | ${d.entryId} | ${off} | ${d.provides} | ${d.usedFor} |`
+        }),
+        '',
+        '> 「代码已下载」只说明 node_modules 里有这个包；**工具能不能用还看挂载行是否生效**。',
+        '> 本包 cordis.patch.yml 已带同 id 挂载行，且与这两个包自己的行同 id，去重后只创建一个实例，不会重复挂载。',
         '',
         `生图接口：${hasKey ? '已配置（密钥仅从环境变量/宿主凭据读取，不写入包内）' : '未配置，但可直接用 dsh-image-gen 的 generate_image（走宿主 ARK_API_KEY）'}。`,
-        ...deps.filter((d) => !d.ok).map((d) => `⚠ ${d.pkg} 未找到：本包 package.json 已声明为依赖，请重新安装本插件让它随包装上；或在 Plugins 面板单独安装 ${d.pkg}。`),
+        ...deps.filter((d) => !d.ok).map((d) => `⚠ ${d.pkg} 未找到：重新安装本插件让它随包装上；或在 Plugins 面板单独安装 ${d.pkg}。`),
+        ...deps.filter((d) => d.ok && d.mount.disabled === true).map((d) => `⚠ ${d.pkg} 的挂载行被设成 disabled：工具不会出现。到 Plugins 面板启用，或删掉 cordis.patch.yml 里该行的 disabled。`),
+        ...deps.filter((d) => d.ok && d.note).map((d) => `· ${d.pkg}：${d.note}`),
         missing.length ? `缺失必备文件：${missing.join('、')}` : '必备文件齐全。',
       ].join('\n')
     },

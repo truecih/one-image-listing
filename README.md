@@ -20,23 +20,30 @@ plugin_manager install_bundle target=<本目录绝对路径>
 
 安装后建议重启 DSH 使插件完全生效（link 安装的插件新增工具需重启才可见）。
 
-## 随包依赖（装一个包，工具链齐全）
+## 随包依赖（装一个包，代码与挂载一起到位）
 
-本包把工作流实际用到的能力都写进了 `package.json` 的 `dependencies`，安装本插件时它们会一起装上：
+本包把工作流实际用到的能力写进了 `package.json` 的 `dependencies`，**并在 `cordis.patch.yml` 里写了同 id 挂载行**——所以装本插件不只是把依赖代码下载下来，还会把它们挂载起来，工具直接出现在工具列表里。
 
-| 依赖包 | 提供 | 本插件哪里用到 |
-|---|---|---|
-| `dsh-chrome-use` | `chrome_*` 全套浏览器工具 | 第 7 步驱动抖店后台填表、第 3 步淘宝登录取图 |
-| `dsh-image-gen` | `generate_image` / `generate_images` / `edit_image` | 第 5 步经用户同意后的 AI 补图 |
-| 宿主联网 provider | `web_search` / `web_fetch` | 第 3 步资料检索（`oil_source_product`/`oil_material` 内部走它） |
+| 依赖包 | 挂载行 id | 提供 | 本插件哪里用到 |
+|---|---|---|---|
+| `dsh-chrome-use` | `dsh-chrome-use` | `chrome_*` 全套浏览器工具 | 第 7 步驱动抖店后台填表、第 3 步淘宝登录取图 |
+| `dsh-image-gen` | `image-gen` | `generate_image` / `generate_images` / `edit_image` | 第 5 步经用户同意后的 AI 补图 |
+| 宿主联网 provider | —（宿主自带） | `web_search` / `web_fetch` | 第 3 步资料检索（`oil_source_product`/`oil_material` 内部走它） |
 
-**密钥绝不入包**：本包不含任何 API Key、token 或账号信息。生图密钥只从环境变量或宿主凭据 `ARK_API_KEY`（`dsh-image-gen` 同一把钥匙）读取；`.gitignore` 排除了 `local-config.json`，不会误传。用 `oil_selfcheck` 可查依赖是否齐全。
+**密钥绝不入包**：本包不含任何 API Key、token 或账号信息。生图密钥只从环境变量或宿主凭据 `ARK_API_KEY`（`dsh-image-gen` 同一把钥匙）读取；`.gitignore` 排除了 `local-config.json`，不会误传。用 `oil_selfcheck` 可查「代码是否下载 + 挂载行是否被关掉」。
 
-> 依赖重复挂载会让整棵插件树启动失败，所以本包**不**在自己的 `cordis.patch.yml` 里重复插入这两个包的行——它们各自的 patch 负责挂载。若你的环境里还没有这两个包，见下面「依赖与可选独立挂载」。
+### 为什么同 id 行不会重复挂载
 
-### 依赖与可选独立挂载
+挂载行的 id 与那两个包自己 patch 里用的 id **完全一致**。多个 bundle 层叠加时，挂载阶段按 id 去重（`EntryGroup.update` 用 `Object.fromEntries(config.map(o => [o.id, o]))`，最后一个胜出），**只会创建一个实例**。因此：
 
-正常情况下不需要做任何事：装本包即自动带上依赖。只有在**全新环境**里这两个包都不存在、且你希望一次挂载到位时，才把 `cordis.patch.standalone.yml` 里的两条 `insert` 行并入 `cordis.patch.yml`。若插件面板里已经有 chrome / image-gen 相关行，就**不要**并入，否则重复挂载会导致启动失败。该文件里同样不含任何密钥。
+- 目标机器**没装过**这两个包 → 本包的行负责把它们挂起来，开箱可用。
+- 目标机器**已单独装过** → 它们的行与本包的行同 id，去重成一个，不会冲突。
+
+**已知边界（行序）**：去重是整行取最后一条，不是深合并。若某台机器上本包在 `dsh.profile.bundles` 里排在 `dsh-image-gen` **之后**，本包那条精简行会覆盖掉那边写好的完整 config（模型/端点/水印）。后果是回落到该包默认值，不会崩、不会重复挂载。本包那条行**刻意不写 config** 来把影响降到最小；装完看一眼插件面板里 `image-gen` 行的 config 是否还在，被覆盖就删掉本包那两行再重启。
+
+### 不想让本插件代挂某一项
+
+给 `cordis.patch.yml` 里对应行加 `disabled: true`，或直接在插件面板里关掉它。适合你已经单独装、想自己管理版本或配置的情况。旧版的 `cordis.patch.standalone.yml` 已废弃，仅留作对照说明——**不要**再手动把内容并入主 patch。
 
 ## 标准工作流（7 步，顺序不可颠倒）
 
@@ -191,8 +198,8 @@ plugin_manager install_bundle target=<本目录绝对路径>
 one-image-listing/
 ├── index.js                   # 24 个工具 + 1 个 preset + 常驻纪律
 ├── package.json               # dependencies 声明随包依赖，不含密钥
-├── cordis.patch.yml
-├── cordis.patch.standalone.yml # 可选：全新环境的独立挂载补丁（不含密钥）
+├── cordis.patch.yml           # 挂本插件 + dsh-chrome-use + image-gen 三行（同 id 去重，安全）
+├── cordis.patch.standalone.yml # 已废弃，仅留作对照说明
 ├── icon.svg
 ├── locale/{zh,en}.json
 ├── data/
