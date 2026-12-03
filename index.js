@@ -14,6 +14,66 @@ const IMAGE_REF_DIR = join(DATA_DIR, 'image-refs')
 const PERSONA_FILE = join(ROOT, 'presets', 'ecommerce-listing-specialist.txt')
 const CONFIG_FILE = join(ROOT, 'local-config.json')
 
+// ---- 随包依赖：浏览器操作与 AI 生图 ----------------------------------------
+// 这两个能力由本包 package.json 的 dependencies 带上，装本插件即一并安装；
+// 它们各自的 bundle patch 负责挂载，本包不重复插行（重复挂载会让整棵插件树启动失败）。
+const DEPENDENCIES = [
+  {
+    pkg: 'dsh-chrome-use',
+    label: '浏览器操作',
+    provides: 'chrome_snapshot / chrome_content / chrome_fill / chrome_click / chrome_select / chrome_upload / chrome_assert',
+    usedFor: '第 7 步驱动抖店后台填表',
+  },
+  {
+    pkg: 'dsh-image-gen',
+    label: 'AI 生图',
+    provides: 'generate_image / generate_images / edit_image / decompose_image_layers',
+    usedFor: '第 5 步用户同意后的 AI 补图',
+  },
+]
+
+function profileNodeModules() {
+  const roots = []
+  const pd = process.env.DSH_PROFILE_DIR
+  if (pd) roots.push(join(pd, 'node_modules'))
+  const home = process.env.DSH_HOME
+  if (home) for (const p of ['desktop', 'default']) roots.push(join(home, 'profiles', p, 'node_modules'))
+  roots.push(join(ROOT, 'node_modules'))
+  return roots
+}
+
+function resolveDependency(pkg) {
+  try {
+    const url = import.meta.resolve(pkg)
+    if (url) return { ok: true, at: String(url).replace(/^file:\/\//, '') }
+  } catch { /* 解析不到就看文件系统 */ }
+  for (const root of profileNodeModules()) {
+    const dir = join(root, pkg)
+    if (existsSync(dir)) return { ok: true, at: dir }
+  }
+  return { ok: false, at: '' }
+}
+
+// 生图密钥：先看插件自己的配置/环境变量，再回退到宿主凭据里的 ARK_API_KEY
+// （与 dsh-image-gen 同一把 Key）。只读取使用，绝不回显、绝不写入任何文件。
+function resolveArkKey() {
+  const fromEnv = process.env.ARK_API_KEY
+  if (fromEnv && fromEnv.trim()) return fromEnv.trim()
+  const home = process.env.DSH_HOME
+  if (!home) return ''
+  const file = join(home, '.credentials.yaml')
+  if (!existsSync(file)) return ''
+  try {
+    const hit = readFileSync(file, 'utf8').match(/^\s*ARK_API_KEY:\s*["']?([^"'\r\n]+)["']?/m)
+    return hit ? hit[1].trim() : ''
+  } catch {
+    return ''
+  }
+}
+
+const ARK_ENDPOINT = 'https://ark.cn-beijing.volces.com/api/v3/images/generations'
+const ARK_DEFAULT_MODEL = 'doubao-seedream-5-0-flash-260915'
+
 function readText(path, label) {
   try {
     return readFileSync(path, 'utf8')
@@ -247,6 +307,15 @@ const INDEX_TEXT = `# 一图上架助手 · 总索引
 | 维护 | \`oil_listing_plan\` | 可执行上架清单（每步写明 chrome_* 动作与填值；generic 模式含规格编号批量填法） |
 | 维护 | \`oil_selfcheck\` | 插件结构自检 |
 
+## 随包依赖工具（装本插件即带上，可直接使用；密钥不在包内）
+| 能力 | 工具 | 何时用 |
+|---|---|---|
+| 浏览器操作（dsh-chrome-use） | \`chrome_tabs\`/\`chrome_claim\`/\`chrome_navigate\`/\`chrome_snapshot\`/\`chrome_content\`/\`chrome_fill\`/\`chrome_click\`/\`chrome_select\`/\`chrome_upload\`/\`chrome_assert\`/\`chrome_evaluate\` | 第 7 步上架填表、淘宝取图登录 |
+| AI 生图（dsh-image-gen） | \`generate_image\`/\`generate_images\`/\`edit_image\` | 第 5 步经用户同意后的 AI 补图，密钥走宿主凭据 ARK_API_KEY |
+| 联网（宿主 provider） | \`web_search\`/\`web_fetch\` | 第 3 步资料检索；本插件 \`oil_source_product\`/\`oil_material\` 也走它 |
+
+依赖状态用 \`oil_selfcheck\` 查。若某依赖未找到，本包已把它写进 package.json dependencies，重装本插件即随之安装。
+
 ## 铁律
 1. 图片版权：只用自己拍摄 / 平台授权素材 / 官方商品图 / AI 生成图，不许抓取他人商品图直接商用。
 2. 合规一票否决：极限词、刷单、虚假库存/促销、类目资质缺失，存疑即停，联网核实后继续。
@@ -289,13 +358,13 @@ function readImageApiConfig() {
   return {}
 }
 function resolveApiKey(cfg) {
-  return process.env.IMAGE_API_KEY || process.env.ONE_IMAGE_API_KEY || cfg.apiKey || ''
+  return process.env.IMAGE_API_KEY || process.env.ONE_IMAGE_API_KEY || cfg.apiKey || resolveArkKey() || ''
 }
 function resolveApiBase(cfg) {
-  return process.env.IMAGE_API_BASE || cfg.endpoint || ''
+  return process.env.IMAGE_API_BASE || cfg.endpoint || (resolveArkKey() ? ARK_ENDPOINT : '')
 }
 function resolveApiModel(cfg) {
-  return process.env.IMAGE_MODEL || cfg.model || ''
+  return process.env.IMAGE_MODEL || cfg.model || (resolveArkKey() ? ARK_DEFAULT_MODEL : '')
 }
 
 export function apply(ctx) {
@@ -1139,7 +1208,7 @@ export function apply(ctx) {
       const cfg = readImageApiConfig()
       const apiKey = resolveApiKey(cfg)
       const base = resolveApiBase(cfg)
-      if (!base || !apiKey) return '生图接口未配置。请设置环境变量 IMAGE_API_BASE / IMAGE_API_KEY / IMAGE_MODEL，或用 oil_set_image_api 填写。未配置时不会生成任何图片。若不想配置，可走 oil_image_export 导出提示词包人工出图。'
+      if (!base || !apiKey) return '生图接口未配置。已自动识别宿主凭据 ARK_API_KEY（dsh-image-gen 同一把钥匙）；若仍未识别，请设置环境变量 IMAGE_API_BASE / IMAGE_API_KEY / IMAGE_MODEL，或用 oil_set_image_api 填写。未配置时不会生成任何图片。若不想配置，可走 oil_image_export 导出提示词包人工出图；也可直接用随包依赖 dsh-image-gen 的 generate_image 工具。'
       const endpoint = /\/images\/generations\/?$/.test(base) ? base : base.replace(/\/$/, '') + '/images/generations'
       const outDir = String(args.out_dir || join(ROOT, 'output', '图片生成'))
       const size = String(args.size || '1024x1024')
@@ -1806,8 +1875,10 @@ export function apply(ctx) {
       const tpls = existsSync(TPL_DIR) ? readdirSync(TPL_DIR).filter((f) => f.endsWith('.md')) : []
       const imgRefs = existsSync(IMAGE_REF_DIR) ? readdirSync(IMAGE_REF_DIR).filter((f) => f.endsWith('.md')) : []
       const missing = must.filter((f) => !existsSync(join(ROOT, f)))
-      const ok = missing.length === 0 && refs.length >= 4 && tpls.length === 6 && imgRefs.length === 6
+      const deps = DEPENDENCIES.map((d) => ({ ...d, ...resolveDependency(d.pkg) }))
       const cfg = readImageApiConfig()
+      const hasKey = Boolean(resolveApiKey(cfg) && resolveApiBase(cfg))
+      const ok = missing.length === 0 && refs.length >= 4 && tpls.length === 6 && imgRefs.length === 6
       return [
         '# 插件结构自检',
         '',
@@ -1818,8 +1889,15 @@ export function apply(ctx) {
         ...rows,
         '',
         `上架参考：${refs.length}/4 篇；模板：${tpls.length}/6 套；做图编排参考：${imgRefs.length}/6 篇。`,
-        `生图接口：${resolveApiKey(cfg) && resolveApiBase(cfg) ? '已配置' : '未配置（图片依赖搜索/自拍/官方图，或走提示词包导出）'}。`,
         `工具数：24 个（含 oil_source_product 联网找资料+图、oil_parse_label 包装解析、oil_fill_spec 填表规格、oil_listing_plan 可执行清单）。`,
+        '',
+        '## 随包依赖（装本插件即带上；密钥不入包）',
+        '| 依赖包 | 状态 | 提供的能力 | 本插件用途 |',
+        '|---|---|---|---|',
+        ...deps.map((d) => `| ${d.pkg} | ${d.ok ? '✓ 可用' : '✗ 未找到'} | ${d.provides} | ${d.usedFor} |`),
+        '',
+        `生图接口：${hasKey ? '已配置（密钥仅从环境变量/宿主凭据读取，不写入包内）' : '未配置，但可直接用 dsh-image-gen 的 generate_image（走宿主 ARK_API_KEY）'}。`,
+        ...deps.filter((d) => !d.ok).map((d) => `⚠ ${d.pkg} 未找到：本包 package.json 已声明为依赖，请重新安装本插件让它随包装上；或在 Plugins 面板单独安装 ${d.pkg}。`),
         missing.length ? `缺失必备文件：${missing.join('、')}` : '必备文件齐全。',
       ].join('\n')
     },

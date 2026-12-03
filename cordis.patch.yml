@@ -1,3 +1,12 @@
+# one-image-listing bundle patch
+#
+# 只挂本插件自己的行。浏览器操作（dsh-chrome-use）与 AI 生图（dsh-image-gen）
+# 通过 package.json 的 dependencies 随包安装，但**不在本 patch 里再插一行**：
+# 这两个包各自也会 insert 同名行，若本包先于它们挂载就会重复挂载，
+# 而重复挂载会让整棵插件树启动失败（duplicate prefix route）。
+#
+# 需要在一台还没有这两个包的机器上开箱可用时，把
+# cordis.patch.standalone.yml 的内容并入本文件（见 README「依赖与可选独立挂载」）。
 - insert:
     - id: one-image-listing
       name: one-image-listing

@@ -1,4 +1,4 @@
-﻿# 一图上架助手（one-image-listing）
+# 一图上架助手（one-image-listing）
 
 一个 DeepSeek Harness（DSH）宿主插件：从**一张商品照片**出发，完成商品识别 → 联网找资料与素材 → **优先搜网上成品商品图** →（成品图不足、经用户同意后）走**电商套图编排**做 AI 补图 → 生成上架资料包 → 半自动上架到抖音小店。
 
@@ -19,6 +19,24 @@ plugin_manager install_bundle target=<本目录绝对路径>
 ```
 
 安装后建议重启 DSH 使插件完全生效（link 安装的插件新增工具需重启才可见）。
+
+## 随包依赖（装一个包，工具链齐全）
+
+本包把工作流实际用到的能力都写进了 `package.json` 的 `dependencies`，安装本插件时它们会一起装上：
+
+| 依赖包 | 提供 | 本插件哪里用到 |
+|---|---|---|
+| `dsh-chrome-use` | `chrome_*` 全套浏览器工具 | 第 7 步驱动抖店后台填表、第 3 步淘宝登录取图 |
+| `dsh-image-gen` | `generate_image` / `generate_images` / `edit_image` | 第 5 步经用户同意后的 AI 补图 |
+| 宿主联网 provider | `web_search` / `web_fetch` | 第 3 步资料检索（`oil_source_product`/`oil_material` 内部走它） |
+
+**密钥绝不入包**：本包不含任何 API Key、token 或账号信息。生图密钥只从环境变量或宿主凭据 `ARK_API_KEY`（`dsh-image-gen` 同一把钥匙）读取；`.gitignore` 排除了 `local-config.json`，不会误传。用 `oil_selfcheck` 可查依赖是否齐全。
+
+> 依赖重复挂载会让整棵插件树启动失败，所以本包**不**在自己的 `cordis.patch.yml` 里重复插入这两个包的行——它们各自的 patch 负责挂载。若你的环境里还没有这两个包，见下面「依赖与可选独立挂载」。
+
+### 依赖与可选独立挂载
+
+正常情况下不需要做任何事：装本包即自动带上依赖。只有在**全新环境**里这两个包都不存在、且你希望一次挂载到位时，才把 `cordis.patch.standalone.yml` 里的两条 `insert` 行并入 `cordis.patch.yml`。若插件面板里已经有 chrome / image-gen 相关行，就**不要**并入，否则重复挂载会导致启动失败。该文件里同样不含任何密钥。
 
 ## 标准工作流（7 步，顺序不可颠倒）
 
@@ -147,8 +165,9 @@ plugin_manager install_bundle target=<本目录绝对路径>
 
 生图接口为可填开关，不内置任何密钥：
 
-- 推荐用环境变量 `IMAGE_API_BASE` / `IMAGE_API_KEY` / `IMAGE_MODEL` 配置（`ONE_IMAGE_API_KEY` 作为密钥兼容别名），不落盘、立即生效；
-- 或调用 `oil_set_image_api` 把 endpoint/model/apiKey 写入本地 `local-config.json`（明文，注意保管）；
+- **零配置**：本包会自动识别宿主凭据里的 `ARK_API_KEY`（与 `dsh-image-gen` 同一把钥匙），识别到即自动使用火山方舟 Seedream 端点与模型；也可直接用随包依赖 `dsh-image-gen` 的 `generate_image`。
+- 或改用环境变量 `IMAGE_API_BASE` / `IMAGE_API_KEY` / `IMAGE_MODEL` 覆盖（`ONE_IMAGE_API_KEY` 作为密钥兼容别名），不落盘、立即生效；
+- 或调用 `oil_set_image_api` 把 endpoint/model/apiKey 写入本地 `local-config.json`（明文，已被 `.gitignore` 排除，注意保管）；
 - 接口需兼容 OpenAI `/images/generations`：POST `{model, prompt, n, size}`，返回 `{data:[{b64_json|url}]}`；
 - 不想配接口可走 `oil_image_export` 导出提示词包，人工在其他端点出图（manual 模式，不花积分）。
 
@@ -171,8 +190,9 @@ plugin_manager install_bundle target=<本目录绝对路径>
 ```
 one-image-listing/
 ├── index.js                   # 24 个工具 + 1 个 preset + 常驻纪律
-├── package.json
+├── package.json               # dependencies 声明随包依赖，不含密钥
 ├── cordis.patch.yml
+├── cordis.patch.standalone.yml # 可选：全新环境的独立挂载补丁（不含密钥）
 ├── icon.svg
 ├── locale/{zh,en}.json
 ├── data/
