@@ -45,6 +45,7 @@ const TEMPLATE_ALIAS = {
 const REFERENCE_INDEX = {
   '01': ['01-上架合规与图片版权.md', '上架合规与图片版权'],
   '02': ['02-抖音小店上架流程.md', '抖音小店上架流程'],
+  '03': ['03-淘宝优先取图工作流.md', '淘宝优先取图工作流（含登录处理与三查）'],
 }
 
 // 电商做图编排参考（原创编排方法论）
@@ -133,7 +134,7 @@ const INDEX_TEXT = `# 一图上架助手 · 总索引
 |---|---|---|
 | 1 | **拿到图片**：贴图或本地路径；助手先用视觉能力认出「这是什么商品」 | 视觉识别 |
 | 2 | 把识别结果整理成结构化档案（品类/品牌/颜色/卖点） | \`oil_profile\` |
-| 3 | **上网找真实现成的产品资料 + 主图 + 详情图**（一次并行三路检索，输出资料卡/主图候选/详情图候选/缺口清单） | \`oil_source_product\` |
+| 3 | **上网找真实现成的产品资料 + 主图 + 详情图**（**淘宝/天猫优先**；未登录先请用户扫码登录，再取图。一次并行三路检索，输出资料卡/主图候选/详情图候选/缺口清单） | \`oil_source_product\` |
 | 4 | **网上资料不够时**，才把包装/瓶身上的文字原样粘贴，解析成结构化字段补齐（含他人商标扫描） | \`oil_parse_label\` |
 | 5 | **主图/详情图不够时**，先出缺口清单并**问用户能否自己拍照提供**；用户明确说不能提供、且同意张数后，才进入 AI 做图编排 | \`oil_image_plan\` → \`oil_image_brief\` → \`oil_image_lock\` → \`oil_image_prompt\` → \`oil_image_qa\` → \`oil_image_generate\` / \`oil_image_export\` |
 | 6 | 生成完整上架资料包（档案+标题+五图+详情+定价+清单） | \`oil_build_package\` |
@@ -141,8 +142,8 @@ const INDEX_TEXT = `# 一图上架助手 · 总索引
 
 ## 三条优先级（重要，违反即为错误）
 1. **资料：网上 > 图上**。先 \`oil_source_product\` 找真实现成的商品资料（参数/规格/成分/执行标准/生产企业，带来源与核实日期）；网上找不到或不足，才用 \`oil_parse_label\` 读包装文字补。
-2. **图片：网上成品 > 用户提供 > AI 生成**。先搜网上对应商品的主图与详情图；不足时**先问用户能否自己拍或提供照片**；用户明确说不能提供、且同意生图张数后，才走 AI 生图。
-3. **绝不跳步**：不允许跳过网上检索直接读图、不允许跳过询问用户直接生图、不允许未经同意自动生图。
+2. **图片：淘宝/天猫 > 其他网上成品 > 用户提供 > AI 生成**。找图时**淘宝/天猫是第一优先来源**（详情长图最全最规范，官方店通常就是品牌方）。淘宝未登录时**先请用户扫码登录、再取图**，不要因为要登录就跳过它去生图或让用户自己拍。淘宝取不到才降级到品牌官网/京东/拼多多/授权图库；仍不足时**先问用户能否自己拍或提供照片**；用户明确说不能提供、且同意生图张数后，才走 AI 生图。详细操作见 \`oil_reference id="03"\`。
+3. **绝不跳步**：不允许跳过网上检索直接读图、不允许跳过询问用户直接生图、不允许未经同意自动生图、不允许跳过淘宝直接生图。
 
 ## 电商套图编排（只在第 5 步的生图分支才用）
 本插件的做图编排能力以**编排纪律**为核心，而非自带模型：事实卡 → 场景匹配 → 逐图策划 → 原图对照 → 合规质量自检。
@@ -159,7 +160,7 @@ const INDEX_TEXT = `# 一图上架助手 · 总索引
 | 知识 | \`oil_method\` | 商品上架方法论（选品三查/定价/标题/主图/详情/批量上货/合规） |
 | 知识 | \`oil_role\` | 商品上架师人格设定 |
 | 知识 | \`oil_template\` | 6 套可填写模板（profile/title/images/detail/pricing/checklist） |
-| 知识 | \`oil_reference\` | 2 篇上架参考（01合规与版权 / 02抖音上架流程） |
+| 知识 | \`oil_reference\` | 3 篇上架参考（01合规与版权 / 02抖音上架流程 / 03淘宝优先取图工作流） |
 | 知识 | \`oil_image_ref\` | 6 篇做图编排参考（场景/工艺/风格黑名单/套图锁/漏斗/平台约束）按需读 |
 | 流水线 | \`oil_profile\` | 商品识别后生成结构化档案 + 三组搜索关键词 |
 | 流水线 | \`oil_source_product\` | **第 3 步主入口**：一次并行找真实现成资料+主图+详情图，输出缺口清单与下一步 |
@@ -194,7 +195,8 @@ const STANDING_DISCIPLINE = `# 一图上架助手 · 作业纪律
 
 1. 先调用 \`oil_index\` 了解能力，按 7 步工作流推进，**顺序不可颠倒**：拿到图片 → 解析图片 → 上网找真实现成的资料与主图详情图 → （网上不够才）读图上数据 → （图不够才）问用户能否提供 → （都不能才）AI 生图 → 资料包 → 上架。
 2. 拿到图片后，图片识别由助手的视觉能力完成：先认出品类/品牌/颜色/卖点，填入 \`oil_profile\`。这一步只做识别，**不要顺手编造参数**。
-3. **第 3 步必须先上网**：调 \`oil_source_product\` 一次并行找真实现成的产品资料 + 主图 + 详情图，输出带来源与核实日期的资料卡、主图候选、详情图候选和缺口清单。网上拿得到的资料就是一手来源，优先用它，不要放着去读图。
+3. **第 3 步必须先上网，且淘宝优先**：调 \`oil_source_product\` 一次并行找真实现成的产品资料 + 主图 + 详情图，输出带来源与核实日期的资料卡、主图候选、详情图候选和缺口清单。网上拿得到的资料就是一手来源，优先用它，不要放着去读图。
+3.5 **找图淘宝优先，要登录就请用户登录**：搜索商品图片资料时**淘宝/天猫是第一优先来源**（详情长图最全最规范，750px 竖版，官方店通常就是品牌方）。若淘宝未登录（cookie 无 \`lgc\`/\`_nk_\`/\`unb\`，或搜索页是登录墙），**明确告诉用户「淘宝未登录，需要你扫码登录一下」并停下等待**，登录后复核 cookie 再继续；**不要因为要登录就跳过淘宝去 AI 生图或让用户自己拍**。淘宝取不到才依次降级：品牌官网/官方旗舰店 → 京东/拼多多 → 授权图库（\`type=asset\`）→ AI 生成。取图后**必须逐张 \`read_image\` 看过**，做三查（规格是否同款 / 款式香型是否一致 / 有无他人商标或无依据功效），三查都过才进候选。完整操作见 \`oil_reference id="03"\`。
 4. **网上资料不够时才读图**：调 \`oil_parse_label\` 把包装/瓶身文字原样解析成结构化字段（含他人商标扫描），补齐第 3 步缺失项。解析出【待补】的字段不猜填。
 5. **图不够时的顺序（严格）**：① 先用 \`oil_image_plan\` 出缺口清单，并按其中话术**问用户能否自己拍或提供照片**；② 用户明确说**不能提供**后，报清需要生成几张、等用户**同意张数**；③ 得到同意才进入做图编排 \`oil_image_brief\` → \`oil_image_lock\`（≥2 张必锁）→ \`oil_image_prompt\` → \`oil_image_qa\` → \`oil_image_generate\` 或 \`oil_image_export\`。**绝不跳过询问直接生图，绝不未经同意自动生图。**
 6. 补充检索（平台规则/费率/资质）用 \`oil_material\`，标注核实日期；不确定标注「待核实」。按需读 \`oil_image_ref\` 的 6 篇编排文档，不要一次全读。
@@ -280,7 +282,7 @@ export function apply(ctx) {
 
   register({
     name: 'oil_reference',
-    description: '加载 2 篇参考之一：01 上架合规与图片版权（极限词清单/图片版权四来源/虚假宣传红线/特殊类目资质）/ 02 抖音小店上架流程（发布流程/关键字段/驳回原因/半自动边界）。传编号或留空看清单。',
+    description: '加载 3 篇参考之一：01 上架合规与图片版权（极限词清单/图片版权四来源/虚假宣传红线/特殊类目资质）/ 02 抖音小店上架流程（发布流程/关键字段/驳回原因/半自动边界）/ 03 淘宝优先取图工作流（优先级/登录处理/抽详情长图/三查/上传绕过/常见坑）。传编号或留空看清单。',
     parameters: {
       id: { type: 'string', description: '编号 01 或 02；留空返回清单。' },
     },
@@ -484,7 +486,7 @@ export function apply(ctx) {
 
   register({
     name: 'oil_source_product',
-    description: '一次调用完成「上网找真实现成的产品资料 + 主图 + 详情图」：并行跑资料检索与图片检索，输出资料卡（带来源与核实日期）、主图候选、详情图候选、以及缺口清单。这是拿到图片后的第二步——先上网，网上不够才回头用图上数据。',
+    description: '一次调用完成「上网找真实现成的产品资料 + 主图 + 详情图」：并行跑资料检索与图片检索，输出资料卡（带来源与核实日期）、主图候选、详情图候选、以及缺口清单。**淘宝/天猫是第一优先来源**——若需要淘宝详情长图而当前未登录，本工具会在结果里提示「需登录淘宝」，此时应请用户扫码登录后用 dsh-chrome-use 的 chrome_* 工具在淘宝取图（见 oil_reference id="03"），不要跳过淘宝直接生图。这是拿到图片后的第二步——先上网，网上不够才回头用图上数据。',
     parameters: {
       product: { type: 'string', description: '商品名/品类（必填），如「蔬果园雪绒松内衣洗衣液」。' },
       brand: { type: 'string', description: '品牌名，可留空。' },
@@ -540,10 +542,11 @@ export function apply(ctx) {
         }
       }
 
-      const [infoTask, mainTask, detailTask] = await Promise.all([
+      const [infoTask, mainTask, detailTask, tbTask] = await Promise.all([
         wantInfo ? searchText(`${base} 参数 规格 成分 执行标准 生产企业`) : Promise.resolve({ sources: [] }),
         wantImages ? searchImages(`${base} 商品主图 白底`) : Promise.resolve({ results: [] }),
         wantImages ? searchImages(`${base} 详情页 实拍 场景`) : Promise.resolve({ results: [] }),
+        wantImages ? searchText(`site:item.taobao.com OR site:detail.tmall.com ${base}`) : Promise.resolve({ sources: [] }),
       ])
 
       const clean = (v, n) => String(v || '').replace(/\|/g, '/').replace(/\s+/g, ' ').trim().slice(0, n)
@@ -558,6 +561,7 @@ export function apply(ctx) {
       const mainCount = (mainTask.results || []).length
       const detailCount = (detailTask.results || []).length
       const infoCount = (infoTask.sources || []).length
+      const tbCount = (tbTask.sources || []).length
 
       // 资料充分度：命中来源数 ≥3 视为「网上够用」
       const infoEnough = infoCount >= 3
@@ -566,7 +570,8 @@ export function apply(ctx) {
 
       const gaps = []
       if (!infoEnough) gaps.push(`产品资料不足（${infoCount} 条 < 3）→ 下一步才用图上数据补齐（\`oil_parse_label\`）`)
-      if (!mainEnough) gaps.push(`主图不足（${mainCount} 张 < 5）→ 先问用户能否提供照片，不能提供才生图`)
+      if (wantImages && !tbCount) gaps.push('**淘宝/天猫未检索到链接** → 先用 dsh-chrome-use 打开淘宝搜索取图（需登录时请用户扫码，见 `oil_reference id="03"`），取不到才降级其他来源')
+      if (!mainEnough) gaps.push(`主图不足（${mainCount} 张 < 5）→ 先按淘宝优先取图；仍不足再问用户能否提供照片，不能提供才生图`)
       if (!detailEnough) gaps.push(`详情图不足（${detailCount} 张 < 3）→ 同上`)
 
       return [
@@ -574,7 +579,17 @@ export function apply(ctx) {
         '',
         `商品：${displayFull}`,
         `核实日期：${today()}`,
-        `结果：资料 ${infoCount} 条 / 主图 ${mainCount} 张 / 详情图 ${detailCount} 张`,
+        `结果：资料 ${infoCount} 条 / 淘宝链接 ${tbCount} 条 / 主图 ${mainCount} 张 / 详情图 ${detailCount} 张`,
+        '',
+        '## 〇、淘宝/天猫候选（**第一优先来源**）',
+        tbCount
+          ? ['| # | 标题 | 日期 | 链接 |', '|---|---|---|---|', ...(tbTask.sources || []).map((s, i) =>
+              `| ${i + 1} | ${clean(s.title || s.url || '来源', 60)} | ${s.publishedAt || '—'} | ${s.url || '#'} |`)].join('\n')
+          : '（未检索到淘宝/天猫链接）',
+        '',
+        '> **取图纪律**：淘宝/天猫是第一优先来源——详情长图最全最规范（750px 竖版），官方店通常就是品牌方。',
+        '> 若淘宝未登录（cookie 无 `lgc`/`_nk_`/`unb`，或搜索页是登录墙），**请用户扫码登录后再取图**，不要跳过淘宝直接生图。',
+        '> 操作步骤（含登录处理、抽详情长图表达式、三查、上传绕过）见 `oil_reference id="03"`。',
         '',
         '## 一、产品资料（真实来源）',
         infoRows.length
@@ -598,10 +613,12 @@ export function apply(ctx) {
           : '三类都够用，可直接进入 `oil_build_package` 生成资料包。',
         '',
         '### 顺序纪律',
-        '1. **网上优先**：本节结果就是「真实现成」的一手来源，先用它。',
-        '2. **资料不够才读图**：调用 `oil_parse_label` 把瓶身/包装文字解析成字段，补本节缺失项。',
-        '3. **图不够先问人**：`oil_image_plan` 会列出缺口并**先问用户能否自己拍照提供**。',
-        '4. **最后才生图**：用户明确说不能提供、且同意生图张数后，才走 `oil_image_brief → lock → prompt → qa → generate`。',
+        '1. **淘宝优先**：先按 `oil_reference id="03"` 在淘宝/天猫取详情长图与主图；未登录就请用户扫码登录，不跳过。',
+        '2. **网上优先**：本节结果就是「真实现成」的一手来源，先用它。',
+        '3. **资料不够才读图**：调用 `oil_parse_label` 把瓶身/包装文字解析成字段，补本节缺失项。',
+        '4. **图不够先问人**：`oil_image_plan` 会列出缺口并**先问用户能否自己拍照提供**。',
+        '5. **最后才生图**：用户明确说不能提供、且同意生图张数后，才走 `oil_image_brief → lock → prompt → qa → generate`。',
+        '6. **逐张看**：所有候选图必须 `read_image` 看过，做三查（规格/款式/合规），不能只看文件名。',
         '',
         '> 版权：网上成品图仅作候选，商用前须确认授权（自家图/平台授权/官方图最稳）。来源为外部资料，仅作参考；平台规则与资质以商家后台最新版为准。',
       ].join('\n')
@@ -664,7 +681,7 @@ export function apply(ctx) {
 
   register({
     name: 'oil_image_plan',
-    description: '生成主图/详情图的缺口清单与补图优先级，并按话术**先问用户能否自己拍照提供**。三步顺序：①先用网上成品图（oil_source_product / oil_image_search）②不足时问用户能否提供 ③用户明确说不能提供且同意张数后，才走 AI 生图。本工具只出清单与话术，不生成图。',
+    description: '生成主图/详情图的缺口清单与补图优先级，并按话术**先问用户能否自己拍照提供**。四步顺序：①**先淘宝/天猫取图**（需登录时请用户扫码，见 `oil_reference id="03"`）②再用其他网上成品图（oil_source_product / oil_image_search）③不足时问用户能否提供 ④用户明确说不能提供且同意张数后，才走 AI 生图。本工具只出清单与话术，不生成图。',
     parameters: {
       product: { type: 'string', description: '商品名/品类。' },
       features: { type: 'string', description: '卖点，多条用顿号或分号分隔。' },
@@ -698,8 +715,9 @@ export function apply(ctx) {
         '',
         '## 补图四步（严格按顺序，不许跳步）',
         '',
-        '### 第 1 步：网上成品图（先做这个）',
-        '用 `oil_source_product` 或 `oil_image_search` 搜真实现成的商品主图/详情图。拿到候选后**逐张打开核对**：是不是同款、有没有授权、清晰度够不够。',
+        '### 第 1 步：淘宝/天猫取图（第一优先）',
+        '先按 `oil_reference id="03"` 在淘宝/天猫取详情长图与主图——详情长图最全最规范（750px 竖版），官方店通常就是品牌方。**淘宝未登录就请用户扫码登录，不要跳过它。**',
+        '淘宝取不到才用 `oil_source_product` / `oil_image_search` 补其他来源（品牌官网 → 京东/拼多多 → 授权图库）。拿到候选后**逐张 `read_image` 核对**：是不是同款规格、香型瓶型是否一致、有没有他人商标或无依据功效、清晰度够不够。',
         '',
         '### 第 2 步：问用户能否自己提供 ⬅️ 关键，不要跳',
         '网上图不够时，**先问用户这句话**（原样问，不要替他决定）：',
@@ -1610,7 +1628,7 @@ export function apply(ctx) {
 
   register({
     name: 'oil_selfcheck',
-    description: '插件结构自检：核对必备文件、6 套模板、2 篇上架参考、6 篇做图编排参考、人格文件是否齐全。安装后或改动后调用。',
+    description: '插件结构自检：核对必备文件、6 套模板、3 篇上架参考、6 篇做图编排参考、人格文件是否齐全。安装后或改动后调用。',
     parameters: {},
     output: TEXT_OUTPUT,
     async execute() {
@@ -1624,7 +1642,7 @@ export function apply(ctx) {
       const tpls = existsSync(TPL_DIR) ? readdirSync(TPL_DIR).filter((f) => f.endsWith('.md')) : []
       const imgRefs = existsSync(IMAGE_REF_DIR) ? readdirSync(IMAGE_REF_DIR).filter((f) => f.endsWith('.md')) : []
       const missing = must.filter((f) => !existsSync(join(ROOT, f)))
-      const ok = missing.length === 0 && refs.length === 2 && tpls.length === 6 && imgRefs.length === 6
+      const ok = missing.length === 0 && refs.length >= 3 && tpls.length === 6 && imgRefs.length === 6
       const cfg = readImageApiConfig()
       return [
         '# 插件结构自检',
@@ -1635,7 +1653,7 @@ export function apply(ctx) {
         '|---|---|---|',
         ...rows,
         '',
-        `上架参考：${refs.length}/2 篇；模板：${tpls.length}/6 套；做图编排参考：${imgRefs.length}/6 篇。`,
+        `上架参考：${refs.length}/3 篇；模板：${tpls.length}/6 套；做图编排参考：${imgRefs.length}/6 篇。`,
         `生图接口：${resolveApiKey(cfg) && resolveApiBase(cfg) ? '已配置' : '未配置（图片依赖搜索/自拍/官方图，或走提示词包导出）'}。`,
         `工具数：24 个（含 oil_source_product 联网找资料+图、oil_parse_label 包装解析、oil_fill_spec 填表规格、oil_listing_plan 可执行清单）。`,
         missing.length ? `缺失必备文件：${missing.join('、')}` : '必备文件齐全。',
